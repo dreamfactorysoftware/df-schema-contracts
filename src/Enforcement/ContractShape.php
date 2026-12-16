@@ -34,47 +34,64 @@ final class ContractShape
     }
 
     /**
-     * Whether a record key is an aggregate DreamFactory computed over an
-     * allowed column: COUNT_ALL for COUNT(*), else {FUNC}_{column}, the alias
-     * df-sqldb gives SUM(col), AVG(col), ... in ?fields=. Such keys are not
-     * contract fields but carry only a value derived from ones that are.
+     * Allowed keys for one request: $allowed, adjusted for the aggregates its
+     * `fields` option asks for (SUM(col), COUNT(*), ...). DreamFactory returns
+     * those as {FUNC}_{column}, or COUNT_ALL, which are not contract fields but
+     * carry only a value derived from them. The key is added when the column is
+     * in the contract and dropped when anything requested outside the contract
+     * would be returned under the same key. Databases that fold unquoted names
+     * return the key in lower or upper case, so it is added in those forms too.
      *
      * @param array<string, bool> $allowed
+     * @param mixed               $fields  the `fields` option, comma separated or a list
+     * @return array<string, bool>
      */
-    public static function isAggregateOfAllowed(string $key, array $allowed): bool
+    public static function withRequestedAggregates(array $allowed, mixed $fields): array
     {
-        if ($key === 'COUNT_ALL') {
-            return true;
+        if (is_string($fields)) {
+            $fields = explode(',', trim($fields, ','));
         }
-        if (!preg_match('/^(' . implode('|', self::AGGREGATES) . ')_(.+)$/', $key, $m)) {
-            return false;
+        if (!is_array($fields)) {
+            return $allowed;
         }
-        foreach (array_keys($allowed) as $name) {
-            if (preg_replace('/[^a-zA-Z0-9_]/', '_', $name) === $m[2]) {
-                return true;
+        $inContract = array_change_key_case($allowed, CASE_LOWER);
+        $grant = [];
+        $refuse = [];
+        foreach ($fields as $field) {
+            if (!is_string($field) || ($field = trim($field)) === '') {
+                continue;
+            }
+            // Same expression and key as df-sqldb Table::parseAggregateExpression().
+            if (!preg_match('/^(' . implode('|', self::AGGREGATES) . ')\s*\(\s*(.+?)\s*\)$/i', $field, $m)) {
+                if (!isset($inContract[strtolower($field)])) {
+                    $refuse[strtolower($field)] = true;
+                }
+                continue;
+            }
+            $func = strtoupper($m[1]);
+            if ($func === 'COUNT' && $m[2] === '*') {
+                $grant['COUNT_ALL'] = true;
+                continue;
+            }
+            $key = $func . '_' . preg_replace('/[^a-zA-Z0-9_]/', '_', $m[2]);
+            if (isset($inContract[strtolower($m[2])])) {
+                $grant[$key] = true;
+            } else {
+                $refuse[strtolower($key)] = true;
             }
         }
-
-        return false;
-    }
-
-    /**
-     * Keep only allowed keys, plus aggregates computed over allowed columns.
-     *
-     * @param array<string, mixed> $record
-     * @param array<string, bool>  $allowed
-     * @return array<string, mixed>
-     */
-    public static function filterTopLevel(array $record, array $allowed): array
-    {
-        $out = [];
-        foreach ($record as $k => $v) {
-            if (isset($allowed[$k]) || self::isAggregateOfAllowed((string) $k, $allowed)) {
-                $out[$k] = $v;
+        foreach (array_keys($grant) as $key) {
+            // The key carries the column's own spelling, which the request may not match.
+            foreach (array_keys($allowed) as $name) {
+                $named = strstr($key, '_', true) . '_' . preg_replace('/[^a-zA-Z0-9_]/', '_', (string) $name);
+                if (strcasecmp($named, $key) === 0) {
+                    $allowed[$named] = true;
+                }
             }
+            $allowed[$key] = $allowed[strtolower($key)] = $allowed[strtoupper($key)] = true;
         }
 
-        return $out;
+        return array_filter($allowed, static fn ($key) => !isset($refuse[strtolower((string) $key)]), ARRAY_FILTER_USE_KEY);
     }
 
     /**
@@ -89,18 +106,12 @@ final class ContractShape
      */
     public static function shapeModelTable(array $entry, array $allowed): array
     {
-        // A model column may be listed under its API name (alias) with the database
-        // name in `column`; if the contract allows either, samples and enum values
-        // keyed by the API name must survive too.
-        foreach ($entry['columns'] ?? [] as $c) {
-            if (isset($c['column'], $c['name']) && (isset($allowed[(string) $c['column']]) || isset($allowed[(string) $c['name']]))) {
-                $allowed[(string) $c['name']] = true;
-            }
-        }
+        // The model names columns as the API returns them, so the rule is the one
+        // applied to records: an alias set after the contract was locked is not in it.
         if (isset($entry['columns']) && is_array($entry['columns'])) {
             $entry['columns'] = array_values(array_filter(
                 $entry['columns'],
-                static fn ($c) => isset($allowed[(string) ($c['name'] ?? '')]) || isset($allowed[(string) ($c['column'] ?? '')])
+                static fn ($c) => isset($allowed[(string) ($c['name'] ?? '')])
             ));
         }
         if (isset($entry['sample_data']) && is_array($entry['sample_data'])) {

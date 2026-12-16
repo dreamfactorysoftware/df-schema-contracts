@@ -78,6 +78,19 @@ php artisan schema-contracts:prune <service|--all> [--dry-run]
 Mode drives `POST /promote` behavior and OpenAPI source selection (locked
 snapshot vs live).
 
+## Runtime enforcement
+
+Set per service with `runtime_enforcement` (`off` / `shape_response` /
+`strict`), independent of the mode.
+
+- Contracts are stored under the database table name; requests are matched
+  whether they use that name or the table's alias.
+- Contract fields are matched by the name or alias recorded when the table was
+  locked. Re-lock after adding or changing a column alias: until then neither
+  the API nor the enriched data model returns that column.
+- Aggregates (`fields=SUM(amount),COUNT(*)`) are returned when the column is in
+  the contract.
+
 ## Layout
 
 ```

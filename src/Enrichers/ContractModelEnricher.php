@@ -32,21 +32,25 @@ class ContractModelEnricher implements DataModelEnricherInterface
         if (SchemaContractService::enforcementForName($service->getName()) === SchemaContractService::ENFORCE_OFF) {
             return $model;
         }
-        $tables = array_keys($model['tables'] ?? []);
-        if ($tables === []) {
+        // Contracts are stored by database table name; the model is keyed by API name.
+        $apiName = [];
+        foreach ($model['tables'] ?? [] as $name => $entry) {
+            $apiName[(string) ($entry['table'] ?? $name)] = (string) $name;
+        }
+        if ($apiName === []) {
             return $model;
         }
         $snapshots = SchemaContractSnapshot::query()
             ->where('service_name', $service->getName())
-            ->whereIn('table_name', $tables)
+            ->whereIn('table_name', array_map('strval', array_keys($apiName)))
             ->where('status', SchemaContractSnapshot::STATUS_ACTIVE)
             ->get(['table_name', 'contract_version', 'schema_json']);
 
         $allowedByTable = [];
         foreach ($snapshots as $s) {
             $canonical = json_decode((string) $s->schema_json, true);
-            if (is_array($canonical)) {
-                $allowedByTable[$s->table_name] = ContractShape::allowedKeys($canonical);
+            if (is_array($canonical) && isset($apiName[$s->table_name])) {
+                $allowedByTable[$apiName[$s->table_name]] = ContractShape::allowedKeys($canonical);
             }
         }
         foreach ($allowedByTable as $table => $allowed) {
