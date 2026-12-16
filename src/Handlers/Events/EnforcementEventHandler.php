@@ -5,6 +5,7 @@ namespace DreamFactory\Core\SchemaContracts\Handlers\Events;
 use DreamFactory\Core\Events\PostProcessApiEvent;
 use DreamFactory\Core\Events\PreProcessApiEvent;
 use DreamFactory\Core\Exceptions\BadRequestException;
+use DreamFactory\Core\Facades\ServiceManager;
 use DreamFactory\Core\SchemaContracts\Enforcement\ContractShape;
 use DreamFactory\Core\SchemaContracts\Models\SchemaContractService;
 use DreamFactory\Core\SchemaContracts\Models\SchemaContractSnapshot;
@@ -42,6 +43,10 @@ use Illuminate\Contracts\Events\Dispatcher;
  * field's canonical name and its alias. Contracts locked before the canonical
  * model captured `alias` must be re-locked to gain alias-aware enforcement.
  *
+ * Table aliases: events carry the table as the caller wrote it, contracts are
+ * stored under the database table name, so the name is resolved first
+ * (databaseTable()).
+ *
  * Related/nested READ records ARE shaped one level deep: embedded related
  * records (`?related=`) are filtered by the related table's own active
  * contract. Same-service relationships only. Cross-SCHEMA relationships
@@ -69,6 +74,9 @@ class EnforcementEventHandler
 {
     /** @var array<string,string> per-request memo: serviceName => enforcement level */
     protected array $enforcementMemo = [];
+
+    /** @var array<string,array<string,string>> per-request memo: serviceName => [lower-case API table name => database table name] */
+    protected array $tableNamesMemo = [];
 
     /** @var array<string,array<string,bool>|null> per-request memo: "service|table" => allowed-key set (or null = no contract) */
     protected array $allowedKeysMemo = [];
@@ -113,7 +121,7 @@ class EnforcementEventHandler
             return;
         }
 
-        $sets = $this->writeKeySets($service, $table);
+        $sets = $this->writeKeySets($service, $this->databaseTable($service, $table));
         if ($sets === null) {
             return; // no active contract — nothing to enforce
         }
@@ -165,11 +173,17 @@ class EnforcementEventHandler
             return;
         }
 
+        $table = $this->databaseTable($service, $table);
+
         // Need an active contract for this table to enforce against.
         $allowed = $this->allowedKeys($service, $table);
         if ($allowed === null) {
             return; // no active snapshot — nothing to enforce
         }
+
+        // ?fields=SUM(col) and the like: which computed keys the contract covers
+        // depends on what this request asked for.
+        $allowed = ContractShape::withRequestedAggregates($allowed, $event->request->getParameter('fields'));
 
         $response = $event->response;
         if ($response === null) {
@@ -226,9 +240,7 @@ class EnforcementEventHandler
      */
     protected function filterRecord(array $record, array $allowed, array $relatedShapes = []): array
     {
-        // Contract fields, plus aggregates DreamFactory computed over them (SUM_col, COUNT_ALL):
-        // those are not contract fields, and stripping them broke every aggregate on a locked table.
-        $out = ContractShape::filterTopLevel($record, $allowed);
+        $out = array_intersect_key($record, $allowed);
 
         // Shape embedded related records by the related table's contract.
         foreach ($relatedShapes as $relKey => $relAllowed) {
@@ -252,6 +264,30 @@ class EnforcementEventHandler
         }
 
         return $out;
+    }
+
+    /**
+     * Database name of the table the API knows as $table: its alias when one is
+     * set, else its own name, compared without regard to case as the API does.
+     * An unknown name is returned as it is.
+     */
+    protected function databaseTable(string $service, string $table): string
+    {
+        if (!isset($this->tableNamesMemo[$service])) {
+            $names = [];
+            foreach ($this->serviceTables($service) as $t) {
+                $names[strtolower((string) $t->getName(true))] = (string) $t->name;
+            }
+            $this->tableNamesMemo[$service] = $names;
+        }
+
+        return $this->tableNamesMemo[$service][strtolower($table)] ?? $table;
+    }
+
+    /** @return iterable<\DreamFactory\Core\Database\Schema\TableSchema> the service's (cached) table list */
+    protected function serviceTables(string $service): iterable
+    {
+        return ServiceManager::getService($service)->getTableNames();
     }
 
     /**

@@ -2,6 +2,28 @@
 
 All notable changes to `dreamfactory/df-schema-contracts` are documented here.
 
+## Unreleased
+
+### Added
+
+- The enriched data model (`GET {service}/_spec?model=true&enrich=true`) lists
+  only the columns, samples and relationships the active contract covers when a
+  service shapes its responses.
+
+### Changed
+
+- Responses keep the aggregates a request asks for (`fields=SUM(amount)`,
+  `COUNT(*)`, ...) when the column is in the contract, on every database. Other
+  keys are shaped as plain columns.
+- Contracts support table aliases and table names in any letter case. They stay
+  stored under the database name.
+- A column alias set after a contract was locked is left out of the enriched
+  model, as it is from API responses, until the table is re-locked.
+
+### Fixed
+
+- `phpunit.xml` loads, so the documented test command runs.
+
 ## 0.1.0 (unreleased)
 
 Initial package. SQL schema contracts for DreamFactory.
