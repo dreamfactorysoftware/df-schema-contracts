@@ -1,14 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   Canonical run (from the DreamFactory app root, same as every df-* package):
-    cd /opt/dreamfactory && vendor/bin/phpunit --bootstrap vendor/autoload.php \
-      vendor/dreamfactory/df-schema-contracts/tests
+    cd /opt/dreamfactory && vendor/bin/phpunit -c vendor/dreamfactory/df-schema-contracts/phpunit.xml
   The Unit suite is pure PHP (no DB, no HTTP, no Laravel container), so it runs
-  anywhere the package classes autoload.
+  anywhere the package classes autoload. A symlinked dev install resolves the
+  bootstrap from its real location: pass the app's vendor/autoload.php with
+  phpunit's bootstrap option there.
 -->
 <phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
-         bootstrap="vendor/autoload.php"
+         bootstrap="../../autoload.php"
          colors="true"
          cacheDirectory=".phpunit.cache">
     <testsuites>
